@@ -917,7 +917,7 @@ async function admin(action, payload, okMsg) {
   btns.forEach(function (b) { b.disabled = true; });
   try {
     const res = await call('apiAdmin', S.adminToken, action, payload);
-    if (res.token) { S.adminToken = res.token.token; store.set('fd_admin', S.adminToken); }
+    if (res.token) { S.adminToken = res.token.token; }
     S.data = res;
     S.loadedAt = nowLabel();
     S.busy = false;
@@ -1539,10 +1539,12 @@ async function downloadTemplate() {
 }
 
 function pickFile(accept) {
+  S.picking = true; // 파일 선택 창 때문에 화면이 잠시 가려져도 잠그지 않음
   return new Promise(function (res) {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = accept; inp.style.display = 'none';
-    inp.onchange = function () { res(inp.files && inp.files[0]); inp.remove(); };
+    inp.onchange = function () { S.picking = false; res(inp.files && inp.files[0]); inp.remove(); };
+    inp.addEventListener('cancel', function () { S.picking = false; res(null); inp.remove(); });
     document.body.appendChild(inp);
     inp.click();
   });
@@ -1769,7 +1771,7 @@ function showLogin(msg) {
     go.disabled = true; go.textContent = '확인 중…';
     try {
       const r = await call('apiLogin', 'family', code.value);
-      S.token = r.token; store.set('fd_token', S.token); S.role = 'family';
+      S.token = r.token; S.role = 'family';
       await load(true);
     } catch (e) { showLogin(errMsg(e)); }
   };
@@ -1787,7 +1789,7 @@ function sheetAdminLogin() {
         btn.disabled = true;
         try {
           const r = await call('apiLogin', 'admin', val(sh, 'pw'));
-          S.adminToken = r.token; store.set('fd_admin', S.adminToken);
+          S.adminToken = r.token;
           S.role = 'admin';
           closeSheet();
           await load(true);
@@ -1830,12 +1832,22 @@ async function checkUpdate() {
   } catch (e) { if (isAuthErr(e)) load(true); }
 }
 
+/* 화면을 떠났다가(화면 꺼짐·다른 앱·탭 전환) 돌아오면 접속 코드를 다시 묻는다 */
+const LOCK_AFTER_MS = 10000;
+function lockApp(msg) {
+  S.token = null; S.adminToken = null; S.data = null; S.role = null; S.tab = 'home';
+  closeSheet();
+  showLogin(msg);
+}
+
 async function boot() {
-  S.token = store.get('fd_token');
+  // 예전 버전이 기기에 남겨 둔 로그인 정보는 지움 → 들어올 때마다 접속 코드 입력
+  store.del('fd_token'); store.del('fd_admin');
+  S.token = null;
   S.me = store.get('fd_me');
   S.big = !!store.get('fd_big');
   applyBig();
-  S.adminToken = store.get('fd_admin');
+  S.adminToken = null;
   try {
     S.status = await call('apiStatus');
   } catch (e) {
@@ -1843,15 +1855,22 @@ async function boot() {
     return;
   }
   if (!S.status.initialized || !S.status.adminSet || !S.status.familySet) { showSetupNeeded(S.status); return; }
-  if (S.token || S.adminToken) await load(true); else showLogin();
+  showLogin();
   setInterval(checkUpdate, 30000);
   // 앱으로 다시 돌아오거나(카톡·홈 화면에서 다시 열기) 뒤로가기로 돌아오면 항상 최신 내용을 새로 불러옴
   const freshen = function () {
     if (document.visibilityState !== 'visible' || !S.data || S.sheetOpen || S.busy) return;
     load(true);
   };
-  document.addEventListener('visibilitychange', freshen);
-  window.addEventListener('pageshow', function (e) { if (e.persisted) freshen(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') { S.hiddenAt = Date.now(); return; }
+    const away = S.hiddenAt ? Date.now() - S.hiddenAt : 0;
+    S.hiddenAt = 0;
+    if ((S.token || S.adminToken) && !S.picking && away > LOCK_AFTER_MS) { lockApp(); return; }
+    freshen();
+  });
+  // 뒤로가기 등으로 저장된 화면이 다시 보일 때도 잠금
+  window.addEventListener('pageshow', function (e) { if (e.persisted && (S.token || S.adminToken)) lockApp(); });
   window.addEventListener('focus', function () { if (Date.now() - (S.loadedMs || 0) > 15000) freshen(); });
 }
 
