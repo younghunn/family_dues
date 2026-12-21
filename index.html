@@ -1833,7 +1833,7 @@ async function checkUpdate() {
 }
 
 /* 화면을 떠났다가(화면 꺼짐·다른 앱·탭 전환) 돌아오면 접속 코드를 다시 묻는다 */
-const LOCK_AFTER_MS = 10000;
+const LOCK_AFTER_MS = 30000;
 function lockApp(msg) {
   S.token = null; S.adminToken = null; S.data = null; S.role = null; S.tab = 'home';
   closeSheet();
