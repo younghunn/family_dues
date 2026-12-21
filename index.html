@@ -8,11 +8,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="format-detection" content="telephone=no">
   <meta name="theme-color" content="#14284b">
-  <title>가족 모임통장</title>
-  <meta name="description" content="가족 모임통장 회비·잔액·경조사">
+  <title>우리 가족 모임통장</title>
+  <meta name="description" content="우리 가족 모임통장 회비·잔액·경조사">
   <meta name="robots" content="noindex, nofollow">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="가족 모임통장">
+  <meta property="og:title" content="우리 가족 모임통장">
   <meta property="og:description" content="회비 · 잔액 · 경조사를 한눈에">
   <meta property="og:url" content="https://younghunn.github.io/family_dues/">
   <meta property="og:image" content="https://younghunn.github.io/family_dues/og.png">
@@ -329,6 +329,13 @@ function shortName(n) { return n.length >= 3 ? n.slice(-2) : n; }
 function parseMoney(v) { const n = Number(String(v || '').replace(/[^\d]/g, '')); return isFinite(n) ? n : 0; }
 function weekday(d) { return ['일', '월', '화', '수', '목', '금', '토'][new Date(d + 'T00:00:00').getDay()]; }
 
+/* 같은 날짜 안 표시 순서 (서버 txDayOrder_와 같은 규칙) */
+function dayOrder(a, b) {
+  const sa = +a.seq || 0, sb = +b.seq || 0;
+  if (sa !== sb) return sa - sb;
+  return a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
+}
+
 /* ───────── 계산 ───────── */
 function compute(d) {
   const st = d.settings;
@@ -424,7 +431,7 @@ function compute(d) {
     scheduled: scheduled, schedNet: schedNet, owedMonths: owedMonths,
     summary: S.role !== 'admin' && st.dues_visibility === 'summary',
     trend: trend, monthEnd: monthEnd, balanceAt: balanceAt, delta: delta,
-    txs: d.txs.slice().sort(function (a, b) { return a.date === b.date ? (a.created_at < b.created_at ? 1 : -1) : (a.date < b.date ? 1 : -1); }),
+    txs: d.txs.slice().sort(function (a, b) { return a.date === b.date ? dayOrder(a, b) : (a.date < b.date ? 1 : -1); }),
     firstYear: Math.min.apply(null, [+curYm.slice(0, 4)].concat(members.map(function (m) { return +m.join_ym.slice(0, 4); }))),
   };
 }
@@ -489,7 +496,7 @@ function render() {
           : '<button class="chip-btn" data-act="adminLogin">' + I.lock + '관리자</button>') +
       '</header>' +
       '<main class="page">' + body + '</main>' +
-      (isAdmin && S.tab === 'tx' && S.txSeg === 'list' ? '<button class="fab" data-act="txEdit">+ 거래 등록</button>' : '') +
+      (isAdmin && S.tab === 'tx' && S.txSeg === 'list' && !S.txReorder ? '<button class="fab" data-act="txEdit">+ 거래 등록</button>' : '') +
       '<nav class="nav"><div class="in">' + tabs.map(function (t) {
         return '<button class="' + (S.tab === t[0] ? 'on' : '') + '" data-act="tab" data-tab="' + t[0] + '">' + t[2] + t[1] + '</button>';
       }).join('') + '</div></nav>' +
@@ -706,6 +713,13 @@ function viewTxList() {
     h += '<div class="card empty" style="margin-top:10px">이 기간에 등록된 거래가 없습니다.' + (S.role === 'admin' ? '<br>아래 <b>+ 거래 등록</b>으로 입력하세요.' : '') + '</div>';
     return h;
   }
+  const reorder = S.role === 'admin' && S.txReorder;
+  if (S.role === 'admin') {
+    h += '<div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="chip-btn' + (reorder ? ' admin' : '') + '" data-act="txReorder">' + (reorder ? '순서 바꾸기 끝내기' : '↕ 순서 바꾸기') + '</button></div>';
+    if (reorder) h += '<div class="alert gray">같은 날짜 안에서 ▲▼로 순서를 바꿉니다. 다른 날로 옮기려면 거래의 날짜를 고치세요.</div>';
+  }
+  const byDate = {};
+  list.forEach(function (t) { (byDate[t.date] = byDate[t.date] || []).push(t); });
   let cur = '';
   list.forEach(function (t) {
     if (t.date !== cur) {
@@ -713,7 +727,15 @@ function viewTxList() {
       cur = t.date;
       h += '<div class="date-h">' + (+t.date.slice(5, 7)) + '월 ' + (+t.date.slice(8)) + '일 (' + weekday(t.date) + ')</div><div class="list">';
     }
-    h += txRow(t);
+    if (!reorder) { h += txRow(t); return; }
+    const g = byDate[t.date], i = g.indexOf(t);
+    const isIn = t.type === '입금';
+    h += '<div class="li"><div class="main"><div class="t">' + esc(t.party || t.category) + '</div><div class="d">' + esc(t.category) + (t.memo ? ' · ' + esc(t.memo) : '') + '</div></div>' +
+      '<div class="amt num ' + (isIn ? 'in' : 'out') + '" style="font-size:16px">' + (isIn ? '+' : '−') + comma(t.amount) + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:4px;margin-left:4px">' +
+        '<button class="icon-btn" style="width:40px;height:32px' + (i === 0 ? ';opacity:.25' : '') + '" data-act="txMove" data-id="' + esc(t.id) + '" data-dir="-1"' + (i === 0 ? ' disabled' : '') + ' aria-label="위로">▲</button>' +
+        '<button class="icon-btn" style="width:40px;height:32px' + (i === g.length - 1 ? ';opacity:.25' : '') + '" data-act="txMove" data-id="' + esc(t.id) + '" data-dir="1"' + (i === g.length - 1 ? ' disabled' : '') + ' aria-label="아래로">▼</button>' +
+      '</div></div>';
   });
   h += '</div><div class="small muted" style="margin:14px 4px 0">\'기준잔액 포함\' 표시 거래는 ' + dotDate(K.base) + ' 기준 잔액에 이미 들어 있어 잔액에 다시 더하지 않습니다.</div>';
   return h;
@@ -923,7 +945,7 @@ async function admin(action, payload, okMsg) {
     S.busy = false;
     closeSheet();
     render();
-    toast(okMsg || res.message || '저장했습니다.');
+    if (okMsg !== 'none') toast(okMsg || res.message || '저장했습니다.');
     return res;
   } catch (e) {
     S.busy = false;
@@ -1463,7 +1485,7 @@ function toCsv(rows) { return '\ufeff' + rows.map(function (r) { return r.map(cs
 
 function txSheetRows() {
   const K = S.K;
-  const asc = S.data.txs.slice().sort(function (a, b) { return a.date === b.date ? (a.created_at < b.created_at ? -1 : 1) : (a.date < b.date ? -1 : 1); });
+  const asc = S.data.txs.slice().sort(function (a, b) { return a.date === b.date ? dayOrder(b, a) : (a.date < b.date ? -1 : 1); });
   let bal = K.opening;
   const rows = [['거래일자', '구분', '금액', '입금자/사용처', '분류', '비고', '기준잔액 포함', '반영 후 잔액']];
   asc.forEach(function (t) {
@@ -1683,6 +1705,8 @@ const ACT = {
   duesEdit: function (el) { sheetDues(el.dataset.m, el.dataset.ym); },
   txEdit: function (el) { sheetTx(el.dataset.id); },
   evEdit: function (el) { sheetEvent(el.dataset.id); },
+  txReorder: function () { S.txReorder = !S.txReorder; render(); },
+  txMove: function (el) { admin('moveTx', { id: el.dataset.id, dir: +el.dataset.dir }, 'none'); },
   pickMe: function () { sheetPickMe(); },
   bigText: function () { S.big = !S.big; if (S.big) store.set('fd_big', '1'); else store.del('fd_big'); applyBig(); render(); },
   notice: function () { sheetNotice(); },
@@ -1833,7 +1857,7 @@ async function checkUpdate() {
 }
 
 /* 화면을 떠났다가(화면 꺼짐·다른 앱·탭 전환) 돌아오면 접속 코드를 다시 묻는다 */
-const LOCK_AFTER_MS = 30000;
+const LOCK_AFTER_MS = 20000;
 function lockApp(msg) {
   S.token = null; S.adminToken = null; S.data = null; S.role = null; S.tab = 'home';
   closeSheet();
