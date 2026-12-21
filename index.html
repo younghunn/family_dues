@@ -2,6 +2,9 @@
 <html lang="ko">
 <head>
     <meta charset="utf-8">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="format-detection" content="telephone=no">
   <meta name="theme-color" content="#14284b">
@@ -266,7 +269,7 @@ function call(fn) {
   }
   if (API_URL && !(window.google && google.script && google.script.run)) {
     // 별도 사이트에서 실행될 때: Apps Script JSON API 호출
-    return fetch(API_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+    return fetch(API_URL, { method: 'POST', redirect: 'follow', cache: 'no-store', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
       .then(function (r) { if (!r.ok) throw new Error('서버에 연결하지 못했습니다. (' + r.status + ')'); return r.json(); })
       .then(function (j) { if (!j.ok) throw new Error(j.error); return j.result; }, function (e) {
         if (e && /Failed to fetch|NetworkError|Load failed/i.test(e.message)) throw new Error('인터넷 연결을 확인해 주세요.');
@@ -308,6 +311,11 @@ function man(n) {
 }
 function todayStr() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function nowLabel() {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const g = function (t) { const x = p.find(function (q) { return q.type === t; }); return x ? x.value : ''; };
+  return g('year') + '.' + g('month') + '.' + g('day') + ' ' + (g('hour') === '24' ? '00' : g('hour')) + ':' + g('minute');
 }
 function addYm(ym, n) {
   const y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + n;
@@ -497,7 +505,8 @@ function viewHome() {
   h += '<section class="hero">' +
     '<div class="label">현재 통장 잔액</div>' +
     '<div class="big num">' + comma(K.balance) + '<span>원</span></div>' +
-    '<div class="sub">마지막 업데이트 ' + esc(dotDate((d.updated_at || '').slice(0, 16))) + '</div>' +
+    '<div class="sub">마지막 업데이트 ' + esc(S.loadedAt || '') + '</div>' +
+    (d.updated_at ? '<div class="sub" style="margin-top:2px">최근 수정 ' + esc(dotDate(d.updated_at.slice(0, 16)).slice(5)) + '</div>' : '') +
     (d.settings.last_check_date ? '<div class="sub" style="margin-top:2px">은행 잔액 확인 ' + dotDate(d.settings.last_check_date).slice(5) + ' · ' +
       (+d.settings.last_check_bank === +d.settings.last_check_app ? '일치 ✓' : '차이 ' + won(Math.abs(d.settings.last_check_bank - d.settings.last_check_app))) + '</div>' : '') +
   '</section>';
@@ -910,6 +919,7 @@ async function admin(action, payload, okMsg) {
     const res = await call('apiAdmin', S.adminToken, action, payload);
     if (res.token) { S.adminToken = res.token.token; store.set('fd_admin', S.adminToken); }
     S.data = res;
+    S.loadedAt = nowLabel();
     S.busy = false;
     closeSheet();
     render();
@@ -1798,6 +1808,7 @@ async function load(quiet) {
   try {
     const d = await call('apiLoad', tok);
     S.data = d; S.role = d.role; S.busy = false;
+    S.loadedAt = nowLabel(); S.loadedMs = Date.now();
     if (S.tab === 'admin' && S.role !== 'admin') S.tab = 'home';
     render();
     if (!quiet) toast('최신 내용으로 바꿨습니다.');
@@ -1834,7 +1845,14 @@ async function boot() {
   if (!S.status.initialized || !S.status.adminSet || !S.status.familySet) { showSetupNeeded(S.status); return; }
   if (S.token || S.adminToken) await load(true); else showLogin();
   setInterval(checkUpdate, 30000);
-  document.addEventListener('visibilitychange', checkUpdate);
+  // 앱으로 다시 돌아오거나(카톡·홈 화면에서 다시 열기) 뒤로가기로 돌아오면 항상 최신 내용을 새로 불러옴
+  const freshen = function () {
+    if (document.visibilityState !== 'visible' || !S.data || S.sheetOpen || S.busy) return;
+    load(true);
+  };
+  document.addEventListener('visibilitychange', freshen);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) freshen(); });
+  window.addEventListener('focus', function () { if (Date.now() - (S.loadedMs || 0) > 15000) freshen(); });
 }
 
 boot();
