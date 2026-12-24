@@ -1841,15 +1841,21 @@ function showLogin(msg) {
     '<input type="password" id="code" autocomplete="off" placeholder="접속 코드" aria-label="가족 접속 코드">' +
     '<button class="btn" id="go">들어가기</button>' +
     (msg ? '<div class="alert red" style="justify-content:center">' + esc(msg) + '</div>' : '') +
-    '<button class="linkbtn" data-act="adminLogin">관리자 로그인</button></div>';
+'</div>';
   const go = document.getElementById('go'), code = document.getElementById('code');
   const submit = async function () {
     if (!code.value.trim()) { code.focus(); return; }
     go.disabled = true; go.textContent = '확인 중…';
     try {
-      const r = await call('apiLogin', 'family', code.value, loginInfo());
-      S.token = r.token; S.role = 'family';
-      await load(true);
+      const r = await call('apiLogin', 'auto', code.value, loginInfo());
+      if (r.role === 'admin') {
+        S.adminToken = r.token; S.token = null; S.role = 'admin'; S.tab = 'home';
+        await load(true);
+        toast('관리자 모드로 들어왔습니다.');
+      } else {
+        S.token = r.token; S.role = 'family';
+        await load(true);
+      }
     } catch (e) { showLogin(errMsg(e)); }
   };
   go.onclick = submit;
