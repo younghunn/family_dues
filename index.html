@@ -581,8 +581,8 @@ function sheetPickMe() {
       return '<button data-me="' + esc(m.id) + '" style="font-size:18px;padding:12px 16px;' + (S.me === m.id ? 'background:var(--navy);color:#fff' : '') + '">' + esc(m.name) + '</button>';
     }).join('') + '</div><div class="btns"><button class="btn ghost" data-clear>선택 안 함</button><button class="btn ghost" data-close>닫기</button></div>',
     function (sh) {
-      sh.querySelectorAll('[data-me]').forEach(function (b) { b.onclick = function () { S.me = b.dataset.me; store.set('fd_me', S.me); closeSheet(); render(); }; });
-      sh.querySelector('[data-clear]').onclick = function () { S.me = null; store.del('fd_me'); closeSheet(); render(); };
+      sh.querySelectorAll('[data-me]').forEach(function (b) { b.onclick = function () { S.me = b.dataset.me; store.set('fd_me', S.me); store.set('fd_me_name', (K.members.find(function (x) { return x.id === S.me; }) || {}).name || ''); closeSheet(); render(); }; });
+      sh.querySelector('[data-clear]').onclick = function () { S.me = null; store.del('fd_me'); store.del('fd_me_name'); closeSheet(); render(); };
     });
 }
 
@@ -879,6 +879,7 @@ function viewAdmin() {
     (me.main ? '<button class="tile" data-act="restore">백업 복원<small>백업 파일로 되돌리기</small></button>' : '') +
     '<button class="tile" data-act="snapEdit">월말 잔액 기록<small>' + dotDate(K.baseYm) + ' 이전 추이용</small></button>' +
     '<button class="tile" data-act="logs">변경 이력<small>최근 ' + (d.logs ? d.logs.length : 0) + '건</small></button>' +
+    '<button class="tile" data-act="accessLog" style="grid-column:1 / -1">접속 기록<small>언제 누가 들어왔는지 (가족·관리자, 실패 포함)</small></button>' +
   '</div>';
 
   if (me.main) {
@@ -1314,6 +1315,57 @@ function sheetConfirm(title, text, okLabel, fn, danger) {
     function (sh) { sh.querySelector('[data-save]').onclick = fn; });
 }
 
+/* ───────── 접속 기록 ───────── */
+function deviceLabel() {
+  const ua = navigator.userAgent || '';
+  const os = /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? (/Mobile/.test(ua) ? '안드로이드폰' : '안드로이드 태블릿') :
+    /Windows/.test(ua) ? 'Windows PC' : /Macintosh/.test(ua) ? 'Mac' : '기타 기기';
+  const br = /KAKAOTALK/i.test(ua) ? '카카오톡' : /SamsungBrowser/.test(ua) ? '삼성인터넷' : /NAVER/.test(ua) ? '네이버앱' : /Edg\//.test(ua) ? 'Edge' :
+    /CriOS|Chrome\//.test(ua) ? '크롬' : /Safari\//.test(ua) ? '사파리' : /Firefox/.test(ua) ? '파이어폭스' : '브라우저';
+  let home = false;
+  try { home = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { /* 무시 */ }
+  return os + ' · ' + (home ? '홈 화면 아이콘' : br);
+}
+function loginInfo() { return { device: deviceLabel(), me: store.get('fd_me_name') || '' }; }
+
+async function sheetAccessLog() {
+  openSheet('<h3>접속 기록</h3><div class="muted">불러오는 중…</div>');
+  let rows;
+  try { rows = await call('apiAccessLog', S.adminToken); }
+  catch (e) { closeSheet(); if (isAuthErr(e)) adminExpired(); toast(errMsg(e), true); return; }
+  if (!S.sheetOpen) return;
+  const ok = rows.filter(function (r) { return r.result === '접속'; });
+  const today = S.K.today, week = (function () { const d = new Date(today + 'T00:00:00'); d.setDate(d.getDate() - 6); return d.toISOString().slice(0, 10); })();
+  const cnt = function (f) { return ok.filter(f).length; };
+  const fails = rows.filter(function (r) { return r.result !== '접속' && r.at.slice(0, 10) >= week; }).length;
+  const lastFam = ok.find(function (r) { return r.role === '가족'; });
+  let filter = 'all';
+  const body = function () {
+    const list = rows.filter(function (r) { return filter === 'all' || (filter === 'fail' ? r.result !== '접속' : r.role === filter); }).slice(0, 300);
+    let h = '', cur = '';
+    list.forEach(function (r) {
+      const day = r.at.slice(0, 10);
+      if (day !== cur) { cur = day; h += '<div class="date-h">' + (+day.slice(5, 7)) + '월 ' + (+day.slice(8)) + '일 (' + weekday(day) + ')' + (day === today ? ' · 오늘' : '') + '</div>'; }
+      const bad = r.result !== '접속';
+      h += '<div class="li" style="padding:10px 0"><div class="avatar" style="width:52px;border-radius:12px;font-size:14px;' + (bad ? 'background:var(--red-soft);color:var(--red)' : '') + '">' + esc(r.at.slice(11, 16)) + '</div>' +
+        '<div class="main"><div class="t" style="font-size:16px">' + esc(r.role) + (r.who ? ' · ' + esc(r.who) : '') + (bad ? ' <span class="tag unpaid" style="font-size:12px">' + esc(r.result) + '</span>' : '') + '</div>' +
+        '<div class="d">' + esc(r.device || '기기 정보 없음') + '</div></div></div>';
+    });
+    return h || '<div class="empty">기록이 없습니다.</div>';
+  };
+  const sh = document.querySelector('#sheet .sheet');
+  sh.innerHTML = '<h3>접속 기록</h3>' +
+    '<div class="sum3" style="margin-top:12px"><div class="stat"><div class="k small">오늘</div><div class="v num">' + cnt(function (r) { return r.at.slice(0, 10) === today; }) + '회</div></div>' +
+    '<div class="stat"><div class="k small">최근 7일</div><div class="v num">' + cnt(function (r) { return r.at.slice(0, 10) >= week; }) + '회</div></div>' +
+    '<div class="stat"><div class="k small">7일 실패</div><div class="v num" style="color:' + (fails ? 'var(--red)' : 'inherit') + '">' + fails + '회</div></div></div>' +
+    (lastFam ? '<div class="small muted" style="margin-top:8px">가족 마지막 접속: ' + esc(dotDate(lastFam.at.slice(0, 16))) + (lastFam.who ? ' (' + esc(lastFam.who) + ')' : '') + '</div>' : '') +
+    '<div class="seg" style="margin-top:12px">' + [['all', '전체'], ['가족', '가족'], ['관리자', '관리자'], ['fail', '실패']].map(function (f) { return '<button data-f="' + f[0] + '" class="' + (f[0] === filter ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div>' +
+    '<div data-list style="margin-top:4px">' + body() + '</div>' +
+    '<div class="small muted" style="margin-top:10px">이름은 그 기기에서 \'내 회비\'로 이름을 골라 둔 경우에만 표시됩니다. 가족 접속 코드는 모두 같아서 이름을 고르지 않은 기기는 누구인지 알 수 없습니다. 최근 2,000건까지 보관하며, 전체는 스프레드시트 \'접속기록\' 시트에 있습니다.</div>' +
+    '<div class="btns"><button class="btn ghost" data-close>닫기</button></div>';
+  sh.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { filter = b.dataset.f; sh.querySelectorAll('[data-f]').forEach(function (x) { x.classList.toggle('on', x === b); }); sh.querySelector('[data-list]').innerHTML = body(); }; });
+}
+
 /* ───────── 큰 글씨 ───────── */
 function applyBig() {
   if (!document.getElementById('bigCss')) {
@@ -1705,6 +1757,7 @@ const ACT = {
   duesEdit: function (el) { sheetDues(el.dataset.m, el.dataset.ym); },
   txEdit: function (el) { sheetTx(el.dataset.id); },
   evEdit: function (el) { sheetEvent(el.dataset.id); },
+  accessLog: function () { sheetAccessLog(); },
   txReorder: function () { S.txReorder = !S.txReorder; render(); },
   txMove: function (el) { admin('moveTx', { id: el.dataset.id, dir: +el.dataset.dir }, 'none'); },
   pickMe: function () { sheetPickMe(); },
@@ -1794,7 +1847,7 @@ function showLogin(msg) {
     if (!code.value.trim()) { code.focus(); return; }
     go.disabled = true; go.textContent = '확인 중…';
     try {
-      const r = await call('apiLogin', 'family', code.value);
+      const r = await call('apiLogin', 'family', code.value, loginInfo());
       S.token = r.token; S.role = 'family';
       await load(true);
     } catch (e) { showLogin(errMsg(e)); }
@@ -1812,7 +1865,7 @@ function sheetAdminLogin() {
       const go = async function () {
         btn.disabled = true;
         try {
-          const r = await call('apiLogin', 'admin', val(sh, 'pw'));
+          const r = await call('apiLogin', 'admin', val(sh, 'pw'), loginInfo());
           S.adminToken = r.token;
           S.role = 'admin';
           closeSheet();
